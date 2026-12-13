@@ -10,11 +10,14 @@ name: Add issues to project
 on:
   issues:
     types: [opened, reopened, transferred]
+  # ручной запуск для повторной проверки/починки
+  workflow_dispatch:
 
 jobs:
   add-to-project:
     name: Add issue to project
     runs-on: ubuntu-latest
+    if: github.event_name != 'workflow_dispatch'
     steps:
       - name: Add to project (GraphQL, no third-party action)
         env:
@@ -22,7 +25,7 @@ jobs:
           # Встроенный GITHUB_TOKEN не имеет доступа к Projects.
           PROJECT_TOKEN: ${{ secrets.PROJECT_TOKEN }}
           PROJECT_ID: ${{ vars.PROJECT_ID }}
-          ISSUE_URL: ${{ github.event.issue.html_url }}
+          ISSUE_NODE_ID: ${{ github.event.issue.node_id }}
         run: |
           set -euo pipefail
           if [ -z "${PROJECT_TOKEN:-}" ]; then
@@ -34,6 +37,8 @@ jobs:
             exit 1
           fi
 
+          # contentId — глобальный node ID issue (например I_kwDO...),
+          # он приходит в payload события, отдельный запрос не нужен.
           # addProjectV2ItemById идемпотентна: если issue уже на доске,
           # вернётся её существующий item id, дубликат не появится.
           payload=$(jq -n --arg q '
@@ -41,7 +46,7 @@ jobs:
               addProjectV2ItemById(input: {projectId: $project, contentId: $content}) {
                 item { id }
               }
-            }' --arg p "$PROJECT_ID" --arg c "$ISSUE_URL" \
+            }' --arg p "$PROJECT_ID" --arg c "$ISSUE_NODE_ID" \
             '{query: $q, variables: {project: $p, content: $c}}')
 
           response=$(curl -sS -X POST https://api.github.com/graphql \
