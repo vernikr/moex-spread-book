@@ -1,0 +1,57 @@
+name: Add issues to project
+
+# Каждая новая (или переоткрытая) issue автоматически попадает в Project
+# «moex-spread-book» организации vernikr.
+#
+# Почему не встроенный workflow «Auto-add to project»:
+# его нельзя включить через API — только руками в UI. Actions делает то же
+# самое и полностью версионируется в репозитории.
+
+on:
+  issues:
+    types: [opened, reopened, transferred]
+
+jobs:
+  add-to-project:
+    name: Add issue to project
+    runs-on: ubuntu-latest
+    steps:
+      - name: Add to project (GraphQL, no third-party action)
+        env:
+          # Секрет репозитория: classic PAT со scope `project` (+ `repo`).
+          # Встроенный GITHUB_TOKEN не имеет доступа к Projects.
+          PROJECT_TOKEN: ${{ secrets.PROJECT_TOKEN }}
+          PROJECT_ID: ${{ vars.PROJECT_ID }}
+          ISSUE_URL: ${{ github.event.issue.html_url }}
+        run: |
+          set -euo pipefail
+          if [ -z "${PROJECT_TOKEN:-}" ]; then
+            echo "::error::Секрет PROJECT_TOKEN не задан в настройках репозитория."
+            exit 1
+          fi
+          if [ -z "${PROJECT_ID:-}" ]; then
+            echo "::error::Переменная PROJECT_ID не задана в настройках репозитория."
+            exit 1
+          fi
+
+          # addProjectV2ItemById идемпотентна: если issue уже на доске,
+          # вернётся её существующий item id, дубликат не появится.
+          payload=$(jq -n --arg q '
+            mutation($project: ID!, $content: ID!) {
+              addProjectV2ItemById(input: {projectId: $project, contentId: $content}) {
+                item { id }
+              }
+            }' --arg p "$PROJECT_ID" --arg c "$ISSUE_URL" \
+            '{query: $q, variables: {project: $p, content: $c}}')
+
+          response=$(curl -sS -X POST https://api.github.com/graphql \
+            -H "Authorization: Bearer $PROJECT_TOKEN" \
+            -H "Content-Type: application/json" \
+            --data "$payload")
+
+          echo "$response" | jq -e '.data.addProjectV2ItemById.item.id' >/dev/null || {
+            echo "::error::Не удалось добавить issue в Project"
+            echo "$response" | jq .
+            exit 1
+          }
+          echo "Issue добавлена в Project: $(echo "$response" | jq -r '.data.addProjectV2ItemById.item.id')"
