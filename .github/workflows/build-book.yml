@@ -1,0 +1,66 @@
+name: Сборка книги
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Установить pandoc
+        run: sudo apt-get update && sudo apt-get install -y pandoc
+
+      - name: Проверить глубину заголовков
+        run: |
+          if grep -rnE '^#{4,} ' book/chapters 2>/dev/null; then
+            echo "Заголовки глубже ### запрещены (docs/01-style-guide.md)"; exit 1
+          fi
+
+      - name: Собрать EPUB и HTML
+        run: |
+          mkdir -p site
+          cd book/chapters 2>/dev/null || { mkdir -p book/chapters && cd book/chapters; }
+          FILES=$(ls *.md 2>/dev/null | sort)
+          if [ -z "$FILES" ]; then
+            printf '# Книга ещё пишется\n\nГлав пока нет.\n' > /tmp/empty.md
+            FILES=/tmp/empty.md
+          fi
+          printf -- '---\ntitle: Стратегии спредов и арбитража на MOEX FORTS\nlang: ru\n---\n' > /tmp/meta.yml
+          COMMON="--from=markdown+tex_math_dollars --toc --toc-depth=3 --number-sections --resource-path=.:..:../figures /tmp/meta.yml"
+          pandoc $COMMON $FILES --mathml -o ../../site/book.epub
+          pandoc $COMMON $FILES --katex --standalone --embed-resources -o ../../site/index.html
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: book
+          path: site
+
+      - uses: actions/upload-pages-artifact@v3
+        if: github.ref == 'refs/heads/main'
+        with:
+          path: site
+
+  deploy:
+    if: github.ref == 'refs/heads/main'
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4
